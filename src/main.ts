@@ -161,7 +161,7 @@ async function renderHome(): Promise<void> {
 function createForm(): string {
   return `
     <form id="create-form" class="form-stack">
-      <label>Host display name<input name="displayName" autocomplete="nickname" maxlength="24" placeholder="Stanley" required></label>
+      <label>Host display name<input name="displayName" autocomplete="nickname" maxlength="24" placeholder="Your name" required></label>
       <div class="form-row">
         <label>Players<select name="maxPlayers">${Array.from({ length: 11 }, (_, index) => `<option value="${index + 2}"${index === 0 ? ' selected' : ''}>${index + 2}</option>`).join('')}</select></label>
         <label>Board size<input name="boardSize" type="number" min="5" max="50" value="5" required></label>
