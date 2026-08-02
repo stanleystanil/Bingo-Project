@@ -200,6 +200,14 @@ input::placeholder { color: #52667e; }
 .player-name small { color: var(--muted); font-size: 0.68rem; }
 .presence-dot { flex: 0 0 auto; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: #526174; }
 .presence-dot.online { background: var(--green); box-shadow: 0 0 10px rgba(57, 229, 140, 0.55); }
+.room-setting { display: grid; gap: 9px; margin-top: 16px; padding: 13px; background: rgba(6, 16, 29, 0.48); border: 1px solid var(--line); border-radius: 12px; }
+.setting-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.setting-heading label { color: #b5c3d3; font-size: 0.72rem; font-weight: 750; }
+.setting-heading strong { color: var(--blue); font-size: 0.78rem; }
+.setting-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.setting-controls input { height: 39px; }
+.setting-controls .secondary-button { min-height: 39px; padding-block: 6px; }
+.room-setting small { color: #72869e; font-size: 0.64rem; line-height: 1.45; }
 .start-button { width: 100%; margin-top: 16px; }
 .start-button span { font-size: 0.7rem; opacity: 0.72; }
 .panel-note, .waiting-note { margin: 10px 3px 0; color: #72869e; font-size: 0.67rem; line-height: 1.5; text-align: center; }
@@ -270,6 +278,8 @@ input::placeholder { color: #52667e; }
   .game-layout { display: flex; flex-direction: column; }
   .board-section { order: -1; width: 100%; }
   .players-panel, .activity-panel { width: 100%; }
+  .room-setting { grid-template-columns: minmax(150px, 0.7fr) minmax(190px, 1fr); align-items: center; }
+  .room-setting small { grid-column: 2; }
   .room-topbar { align-items: flex-start; }
   .room-actions { flex-wrap: wrap; justify-content: flex-end; }
   .status-pill { display: none; }
@@ -292,6 +302,8 @@ input::placeholder { color: #52667e; }
   .turn-banner strong { font-size: 0.8rem; }
   .connection { margin-left: auto; font-size: 0; }
   .board-shell { border-radius: 13px; }
+  .room-setting { grid-template-columns: 1fr; }
+  .room-setting small { grid-column: auto; }
   .local-controls { grid-template-columns: 1fr 1fr; }
   .local-controls .primary-button { grid-column: 1 / -1; }
 }

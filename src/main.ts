@@ -9,10 +9,12 @@ import {
   normalizeRoomCode,
   selectionFromNumbers,
   toggleSelection,
+  validateBoard,
   validateDisplayName,
   validatePassword,
 } from './bingo-core';
 import {
+  changeRoomBoardSize,
   createRoom,
   inspectRoom,
   isSupabaseConfigured,
@@ -20,6 +22,7 @@ import {
   leaveRoom,
   loadRoom,
   makeMove,
+  setMyBoard,
   startGame,
   subscribeToRoom,
   unsubscribeFromRoom,
@@ -39,6 +42,7 @@ let refreshTimer: number | undefined;
 let lastRoomCode: string | undefined;
 let refreshSequence = 0;
 let routeQueue: Promise<void> = Promise.resolve();
+let boardInitialization: { key: string; promise: Promise<void> } | null = null;
 
 let localSize = 5;
 let localRule: WinRule = 'all';
@@ -282,7 +286,7 @@ async function openRoom(roomCode: string): Promise<void> {
     return;
   }
   try {
-    roomSnapshot = await loadRoom(roomCode);
+    roomSnapshot = await ensurePrivateBoard(await loadRoom(roomCode));
     lastRoomCode = roomCode;
     onlinePlayerIds = new Set(roomSnapshot.players.filter((player) => player.is_connected).map((player) => player.id));
     renderRoom(roomSnapshot);
@@ -308,12 +312,43 @@ function scheduleRefresh(): void {
   refreshTimer = window.setTimeout(() => void refreshRoom(), 80);
 }
 
+async function ensurePrivateBoard(snapshot: RoomSnapshot): Promise<RoomSnapshot> {
+  const size = snapshot.room.board_size;
+  if (validateBoard(snapshot.me.board, size)) return snapshot;
+  if (snapshot.room.status !== 'lobby') {
+    throw new Error('Your private board is unavailable. Ask the host to prepare a new round.');
+  }
+
+  const key = `${snapshot.room.id}:${size}`;
+  if (!boardInitialization || boardInitialization.key !== key) {
+    const promise = setMyBoard(
+      snapshot.room.id,
+      size,
+      flattenGrid(generateGrid(size)),
+    );
+    boardInitialization = { key, promise };
+  }
+
+  const pending = boardInitialization;
+  try {
+    await pending.promise;
+  } finally {
+    if (boardInitialization === pending) boardInitialization = null;
+  }
+
+  const refreshed = await loadRoom(snapshot.room.room_code);
+  if (!validateBoard(refreshed.me.board, refreshed.room.board_size)) {
+    throw new Error('Supabase did not finish preparing your private board. Please refresh.');
+  }
+  return refreshed;
+}
+
 async function refreshRoom(): Promise<void> {
   const roomCode = lastRoomCode;
   if (!roomCode) return;
   const requestSequence = ++refreshSequence;
   try {
-    const nextSnapshot = await loadRoom(roomCode);
+    const nextSnapshot = await ensurePrivateBoard(await loadRoom(roomCode));
     if (requestSequence !== refreshSequence || lastRoomCode !== roomCode) return;
     roomSnapshot = nextSnapshot;
     renderRoom(nextSnapshot, false);
@@ -335,11 +370,13 @@ function roomStatusText(snapshot: RoomSnapshot): string {
 function renderRoom(snapshot: RoomSnapshot, bindSubscription = true): void {
   overlay?.disconnect();
   const grid = inflateGrid(snapshot.me.board, snapshot.room.board_size);
-  const selected = selectionFromNumbers(grid, snapshot.gameState.selected_numbers);
+  const selected = selectionFromNumbers(grid, snapshot.me.selected_numbers);
   const completed = checkBingo(selected, snapshot.room.board_size, snapshot.room.win_rule);
   const currentTurn = snapshot.gameState.current_turn_player_id === snapshot.me.id;
   const active = snapshot.room.status === 'active';
   const canMove = active && currentTurn;
+  const canEditBoardSize = snapshot.me.is_host && snapshot.room.status !== 'active' && snapshot.room.status !== 'closed';
+  const allBoardsReady = snapshot.players.every((player) => player.is_ready);
   const shareUrl = `${location.origin}/room/${snapshot.room.room_code}`;
 
   app!.innerHTML = shell(`
@@ -373,16 +410,31 @@ function renderRoom(snapshot: RoomSnapshot, bindSubscription = true): void {
                 <span class="presence-dot ${onlinePlayerIds.has(player.id) ? 'online' : ''}" aria-label="${onlinePlayerIds.has(player.id) ? 'Online' : 'Offline'}"></span>
               </div>`).join('')}
           </div>
+          <form class="room-setting" data-board-size-form>
+            <div class="setting-heading">
+              <label for="room-board-size">Board size</label>
+              <strong>${snapshot.room.board_size}×${snapshot.room.board_size}</strong>
+            </div>
+            <div class="setting-controls">
+              <input id="room-board-size" name="boardSize" type="number" min="5" max="50" value="${snapshot.room.board_size}" ${canEditBoardSize ? '' : 'disabled'} aria-describedby="board-size-note">
+              ${snapshot.me.is_host ? `<button class="secondary-button" type="submit" ${canEditBoardSize ? '' : 'disabled'}>${snapshot.room.status === 'finished' ? 'Prepare round' : 'Apply'}</button>` : ''}
+            </div>
+            <small id="board-size-note">${snapshot.me.is_host
+              ? snapshot.room.status === 'active'
+                ? 'Locked while the round is active.'
+                : 'Changing size keeps this room and prepares private boards.'
+              : 'Only the host can change this room setting.'}</small>
+          </form>
           ${snapshot.room.status === 'lobby' && snapshot.me.is_host ? `
-            <button class="primary-button start-button" data-start-game ${snapshot.players.length !== snapshot.room.max_players ? 'disabled' : ''}>
+            <button class="primary-button start-button" data-start-game ${snapshot.players.length !== snapshot.room.max_players || !allBoardsReady ? 'disabled' : ''}>
               Start game <span>${snapshot.players.length}/${snapshot.room.max_players}</span>
             </button>
-            <p class="panel-note">All ${snapshot.room.max_players} seats must be filled to start.</p>` : ''}
+            <p class="panel-note">${!allBoardsReady ? 'Waiting for every player to prepare their private board.' : `All ${snapshot.room.max_players} seats must be filled to start.`}</p>` : ''}
           ${snapshot.room.status === 'lobby' && !snapshot.me.is_host ? '<p class="waiting-note"><span class="pulse"></span> Waiting for the host to start</p>' : ''}
         </aside>
 
         <section class="board-section" aria-label="Bingo board">
-          <div class="board-meta"><span>${snapshot.room.board_size} × ${snapshot.room.board_size} board</span><span>${ruleLabel(snapshot.room.win_rule)}</span></div>
+          <div class="board-meta"><span>Your private ${snapshot.room.board_size} × ${snapshot.room.board_size} board</span><span>${ruleLabel(snapshot.room.win_rule)}</span></div>
           <div class="board-shell">
             <div id="board" class="board ${canMove ? 'can-move' : ''}" style="--size:${snapshot.room.board_size}" aria-label="Your Bingo board">
               ${grid.map((row, rowIndex) => row.map((number, columnIndex) => {
@@ -395,7 +447,7 @@ function renderRoom(snapshot: RoomSnapshot, bindSubscription = true): void {
           <div class="progress" aria-label="Completed Bingo lines">
             ${['B', 'I', 'N', 'G', 'O'].map((letter, index) => `<span class="letter ${completed.length > index ? 'active' : ''}">${letter}</span>`).join('')}
           </div>
-          <div class="number-history"><span>Called</span><div>${snapshot.gameState.selected_numbers.length ? snapshot.gameState.selected_numbers.slice().reverse().map((number, index) => `<b class="${index === 0 ? 'latest' : ''}">${number}</b>`).join('') : '<em>No numbers yet</em>'}</div></div>
+          <div class="number-history"><span>Your picks</span><div>${snapshot.me.selected_numbers.length ? snapshot.me.selected_numbers.slice().reverse().map((number, index) => `<b class="${index === 0 ? 'latest' : ''}">${number}</b>`).join('') : '<em>No selections yet</em>'}</div></div>
         </section>
 
         <aside class="panel activity-panel">
@@ -446,6 +498,43 @@ function bindRoomActions(snapshot: RoomSnapshot): void {
     try { await startGame(snapshot.room.id); await refreshRoom(); }
     catch (error) { button.disabled = false; toast(getMessage(error), 'error'); }
   });
+  document.querySelector<HTMLFormElement>('[data-board-size-form]')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!snapshot.me.is_host) return;
+    const form = event.currentTarget as HTMLFormElement;
+    const input = form.elements.namedItem('boardSize') as HTMLInputElement | null;
+    const boardSize = Number(input?.value);
+    if (!Number.isInteger(boardSize) || boardSize < 5 || boardSize > 50) {
+      toast('Board size must be between 5 and 50.', 'error');
+      return;
+    }
+    if (snapshot.room.status === 'active') {
+      toast('The board size cannot change during an active round.', 'error');
+      return;
+    }
+    if (snapshot.room.status === 'lobby' && boardSize === snapshot.room.board_size) {
+      toast('The room already uses that board size.', 'error');
+      return;
+    }
+    if (snapshot.room.status === 'finished' && !confirm(
+      `Prepare a new ${boardSize}×${boardSize} round? The completed round's selections and winner will be reset.`,
+    )) return;
+
+    setFormState(form, true);
+    try {
+      await changeRoomBoardSize(
+        snapshot.room.id,
+        boardSize,
+        flattenGrid(generateGrid(boardSize)),
+      );
+      await refreshRoom();
+      toast(`Board size changed to ${boardSize}×${boardSize}.`);
+    } catch (error) {
+      setFormState(form, false);
+      toast(getMessage(error), 'error');
+      scheduleRefresh();
+    }
+  });
   document.querySelectorAll<HTMLButtonElement>('.cell[data-number]:not(:disabled)').forEach((cell) => {
     cell.addEventListener('click', async () => {
       const number = Number(cell.dataset.number);
@@ -486,6 +575,7 @@ function eventIcon(type: string): string {
   if (type === 'won') return '★';
   if (type === 'left') return '−';
   if (type === 'started') return '▶';
+  if (type === 'board_size_changed') return '↔';
   return '+';
 }
 
@@ -559,6 +649,7 @@ async function cleanupRoom(clearCode = true): Promise<void> {
   const channel = roomChannel;
   roomChannel = null;
   roomSnapshot = null;
+  boardInitialization = null;
   if (clearCode) lastRoomCode = undefined;
   await unsubscribeFromRoom(channel, oldRoomId).catch(() => undefined);
 }

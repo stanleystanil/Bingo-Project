@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calculateSegment, centerInBoard, type CellBox } from '../src/winning-lines';
+import { lineCells } from '../src/bingo-core';
 
 const board: CellBox = { left: 100, top: 50, width: 500, height: 500 };
 
@@ -49,4 +50,32 @@ describe('responsive winning-line geometry', () => {
     expect(resized.end.x).toBeCloseTo(original.end.x / 2);
     expect(resized.end.y).toBeCloseTo(original.end.y / 2);
   });
+
+  it.each(Array.from({ length: 46 }, (_, index) => index + 5))(
+    'keeps every winning-line direction aligned and inside a %i×%i board',
+    (size) => {
+      const cellSize = board.width / size;
+      const boxFor = ([row, column]: [number, number]): CellBox => ({
+        left: board.left + column * cellSize,
+        top: board.top + row * cellSize,
+        width: cellSize,
+        height: cellSize,
+      });
+      for (const line of [
+        { type: 'row' as const, index: size - 1 },
+        { type: 'col' as const, index: size - 1 },
+        { type: 'diag' as const, index: 0 },
+        { type: 'diag' as const, index: 1 },
+      ]) {
+        const [first, last] = lineCells(line, size);
+        const segment = calculateSegment(boxFor(first), boxFor(last), board);
+        for (const point of [segment.start, segment.end]) {
+          expect(point.x).toBeGreaterThan(0);
+          expect(point.x).toBeLessThan(board.width);
+          expect(point.y).toBeGreaterThan(0);
+          expect(point.y).toBeLessThan(board.height);
+        }
+      }
+    },
+  );
 });

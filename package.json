@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:integration": "vitest run tests/private-room-contract.test.ts tests/deployment-contract.test.ts tests/supabase-live.integration.test.ts",
     "test:watch": "vitest"
   },
   "dependencies": {

@@ -69,6 +69,39 @@ describe('preserved Bingo behavior', () => {
     const selected = selectionFromNumbers(grid, [1, 2, 3, 4, 5]);
     expect(checkBingo(selected, 5, 'all')).toContainEqual({ type: 'row', index: 0 });
   });
+
+  it.each(Array.from({ length: 46 }, (_, index) => index + 5))(
+    'keeps dynamic win detection valid for supported %i×%i boards',
+    (size) => {
+      const row = createSelectionGrid(size);
+      row[size - 1] = Array(size).fill(true) as boolean[];
+      expect(checkBingo(row, size, 'all')).toContainEqual({ type: 'row', index: size - 1 });
+
+      const column = createSelectionGrid(size);
+      column.forEach((cells) => { cells[size - 1] = true; });
+      expect(checkBingo(column, size, 'rc')).toContainEqual({ type: 'col', index: size - 1 });
+
+      const diagonals = createSelectionGrid(size);
+      diagonals.forEach((cells, index) => {
+        cells[index] = true;
+        cells[size - index - 1] = true;
+      });
+      expect(checkBingo(diagonals, size, 'all')).toEqual(expect.arrayContaining([
+        { type: 'diag', index: 0 },
+        { type: 'diag', index: 1 },
+      ]));
+    },
+  );
+
+  it('keeps each player selection array independent', () => {
+    const boardA = inflateGrid(Array.from({ length: 25 }, (_, index) => index + 1), 5);
+    const boardB = inflateGrid(Array.from({ length: 25 }, (_, index) => 25 - index), 5);
+    const selectedA = selectionFromNumbers(boardA, [5]);
+    const selectedB = selectionFromNumbers(boardB, []);
+
+    expect(selectedA.flat().filter(Boolean)).toHaveLength(1);
+    expect(selectedB.flat().some(Boolean)).toBe(false);
+  });
 });
 
 describe('room input boundaries', () => {

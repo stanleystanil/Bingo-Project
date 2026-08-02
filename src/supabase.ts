@@ -120,6 +120,28 @@ export async function makeMove(roomId: string, selectedNumber: number): Promise<
   if (error) throw error;
 }
 
+export async function setMyBoard(roomId: string, boardSize: number, board: number[]): Promise<void> {
+  const { error } = await configuredClient().rpc('set_my_board', {
+    p_room_id: roomId,
+    p_board_size: boardSize,
+    p_board: board,
+  });
+  if (error) throw error;
+}
+
+export async function changeRoomBoardSize(
+  roomId: string,
+  boardSize: number,
+  hostBoard: number[],
+): Promise<void> {
+  const { error } = await configuredClient().rpc('change_room_board_size', {
+    p_room_id: roomId,
+    p_board_size: boardSize,
+    p_host_board: hostBoard,
+  });
+  if (error) throw error;
+}
+
 export async function leaveRoom(roomId: string): Promise<void> {
   const { error } = await configuredClient().rpc('leave_room', { p_room_id: roomId });
   if (error) throw error;
@@ -134,7 +156,13 @@ export async function setConnection(roomId: string, connected: boolean): Promise
 }
 
 export interface RoomRealtimeHandlers {
-  onChanged: (payload: { event_id?: string; version?: number }) => void;
+  onChanged: (payload: {
+    event_id?: string;
+    type?: string;
+    version?: number;
+    board_size?: number;
+    player_id?: string;
+  }) => void;
   onPresence: (players: Array<{ player_id: string; display_name: string }>) => void;
   onConnection: (state: ConnectionState) => void;
 }
@@ -157,7 +185,13 @@ export async function subscribeToRoom(
 
   channel
     .on('broadcast', { event: 'room_changed' }, ({ payload }) => {
-      handlers.onChanged(payload as { event_id?: string; version?: number });
+      handlers.onChanged(payload as {
+        event_id?: string;
+        type?: string;
+        version?: number;
+        board_size?: number;
+        player_id?: string;
+      });
     })
     .on('presence', { event: 'sync' }, () => {
       const state = channel.presenceState<{ player_id: string; display_name: string }>();
@@ -174,6 +208,7 @@ export async function subscribeToRoom(
           await channel.track({ player_id: player.id, display_name: player.display_name });
           await setConnection(roomId, true);
           handlers.onConnection('connected');
+          handlers.onChanged({ type: 'subscribed' });
         } catch {
           handlers.onConnection('reconnecting');
         }
@@ -184,7 +219,7 @@ export async function subscribeToRoom(
       } else {
         handlers.onConnection('connecting');
       }
-    });
+    }, 30_000);
 
   return channel;
 }

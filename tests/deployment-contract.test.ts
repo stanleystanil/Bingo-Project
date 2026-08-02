@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 const root = resolve(import.meta.dirname, '..');
 const migration = readFileSync(resolve(root, 'supabase/migrations/20260802000000_multiplayer_rooms.sql'), 'utf8');
+const privacyMigration = readFileSync(resolve(root, 'supabase/migrations/20260802010000_private_player_boards_and_room_board_size.sql'), 'utf8');
 const edgeFunction = readFileSync(resolve(root, 'supabase/functions/room-access/index.ts'), 'utf8');
 const vercel = JSON.parse(readFileSync(resolve(root, 'vercel.json'), 'utf8')) as {
   framework: string;
@@ -39,9 +40,10 @@ describe('Supabase security contract', () => {
   });
 
   it('prevents duplicate numbers and move ordering conflicts', () => {
-    expect(migration).toContain('unique (room_id, selected_number)');
+    expect(privacyMigration).toContain('unique (room_id, player_id, selected_number)');
+    expect(privacyMigration).toContain('drop constraint game_moves_room_id_selected_number_key');
     expect(migration).toContain('unique (room_id, move_order)');
-    expect(migration).toContain('for update');
+    expect(privacyMigration).toContain('for update');
   });
 
   it('checks host, capacity, membership, status, turn, range, and duplicates in server functions', () => {
@@ -52,8 +54,8 @@ describe('Supabase security contract', () => {
       'The game is not active.',
       'It is not your turn.',
       'That number is outside this board.',
-      'That number has already been selected.',
-    ]) expect(migration).toContain(phrase);
+      'That number has already been selected on your board.',
+    ]) expect(`${migration}\n${privacyMigration}`).toContain(phrase);
   });
 
   it('enforces the same safe display-name alphabet on the server', () => {
@@ -69,11 +71,12 @@ describe('Supabase security contract', () => {
   });
 
   it('broadcasts trusted committed room changes from the database', () => {
-    expect(migration.match(/realtime\.send/g)?.length).toBeGreaterThanOrEqual(4);
-    expect(migration).toContain("'room_changed'");
-    expect(migration).toContain("'room:' || p_room_id");
+    const migrations = `${migration}\n${privacyMigration}`;
+    expect(migrations.match(/realtime\.send/g)?.length).toBeGreaterThanOrEqual(7);
+    expect(migrations).toContain("'room_changed'");
+    expect(migrations).toContain("'room:' || p_room_id");
     for (const event of ["'selected'", "'turn'", "'completed'", "'won'", "'ended'"]) {
-      expect(migration).toContain(event);
+      expect(migrations).toContain(event);
     }
   });
 
