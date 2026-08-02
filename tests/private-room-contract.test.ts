@@ -11,6 +11,10 @@ const progressMigration = readFileSync(
   resolve(root, 'supabase/migrations/20260802020000_restore_bingo_progress_and_random_starts.sql'),
   'utf8',
 );
+const sharedCallsMigration = readFileSync(
+  resolve(root, 'supabase/migrations/20260803000000_shared_called_numbers.sql'),
+  'utf8',
+);
 const types = readFileSync(resolve(root, 'src/types.ts'), 'utf8');
 const client = readFileSync(resolve(root, 'src/supabase.ts'), 'utf8');
 const app = readFileSync(resolve(root, 'src/main.ts'), 'utf8');
@@ -29,11 +33,11 @@ const snapshot = functionBody('get_room_snapshot', 'set_my_board');
 const setBoard = functionBody('set_my_board', 'change_room_board_size');
 const changeSize = functionBody('change_room_board_size', 'start_game');
 const startGame = functionBody('start_game', 'make_move');
-const makeMove = functionBody('make_move');
 const patternCount = functionBody('completed_pattern_count', 'select_starting_player', progressMigration);
 const randomStarter = functionBody('select_starting_player', 'start_game', progressMigration);
 const currentStartGame = functionBody('start_game', 'make_move', progressMigration);
-const currentMakeMove = functionBody('make_move', undefined, progressMigration);
+const currentSnapshot = functionBody('get_room_snapshot', 'make_move', sharedCallsMigration);
+const currentMakeMove = functionBody('make_move', undefined, sharedCallsMigration);
 
 describe('private board authorization and synchronization contract', () => {
   it('lets Player A fetch only Player A board data', () => {
@@ -65,7 +69,7 @@ describe('private board authorization and synchronization contract', () => {
   });
 
   it('keeps Realtime and Presence payloads free of private board data', () => {
-    const payloads = [migration, client]
+    const payloads = [migration, sharedCallsMigration, client]
       .join('\n')
       .match(/(?:realtime\.send|channel\.track)\([\s\S]*?\);/g) ?? [];
     expect(payloads.length).toBeGreaterThan(0);
@@ -76,24 +80,27 @@ describe('private board authorization and synchronization contract', () => {
     expect(client).toContain("handlers.onChanged({ type: 'subscribed' })");
   });
 
-  it('changes only the acting player private selection state', () => {
-    expect(makeMove).toContain('v_selected := array_append(v_player.selected_numbers, p_selected_number)');
-    expect(makeMove).toContain('where id = v_player.id');
-    expect(makeMove).not.toContain('for v_candidate');
-    expect(makeMove).toContain('v_player.board, v_selected');
+  it('uses one shared called-number history without exposing private boards', () => {
+    expect(currentSnapshot).toContain("'called_numbers', g.selected_numbers");
+    expect(currentMakeMove).toContain('v_selected := array_append(v_state.selected_numbers, p_selected_number)');
+    expect(currentMakeMove).toContain('for v_candidate in');
+    expect(currentMakeMove).toContain('v_candidate.board, v_selected');
+    expect(app).toContain('snapshot.gameState.called_numbers ?? snapshot.me.selected_numbers');
   });
 
   it('keeps the selected-number activity public without exposing a board', () => {
-    expect(makeMove).toContain("v_player.display_name || ' selected ' || p_selected_number || '.'");
-    expect(snapshot).toContain("'events'");
-    expect(makeMove).not.toMatch(/jsonb_build_object\([^)]*board/s);
+    expect(currentMakeMove).toContain("v_player.display_name || ' selected ' || p_selected_number || '.'");
+    expect(currentSnapshot).toContain("'events'");
+    expect(currentMakeMove).not.toMatch(/jsonb_build_object\([^)]*board/s);
   });
 
-  it('does not modify Player B board or selections when Player A moves', () => {
-    const privateUpdate = makeMove.match(/update public\.room_players[\s\S]*?where id = v_player\.id;/)?.[0] ?? '';
-    expect(privateUpdate).toContain('selected_numbers = v_selected');
-    expect(privateUpdate).not.toContain('board =');
-    expect(makeMove).not.toMatch(/where room_id = p_room_id;[\s\S]*selected_numbers = v_selected/);
+  it('does not modify any private board when a shared number is called', () => {
+    const playerUpdates = currentMakeMove.match(/update public\.room_players[\s\S]*?;/g) ?? [];
+    expect(playerUpdates).toHaveLength(1);
+    expect(playerUpdates[0]).toContain('set last_seen_at = now()');
+    expect(playerUpdates[0]).not.toMatch(/(?:board|selected_numbers)\s*=/);
+    expect(currentMakeMove).toContain('set selected_numbers = v_selected');
+    expect(currentMakeMove).toContain('where room_id = p_room_id');
   });
 });
 
@@ -156,10 +163,10 @@ describe('same-room board-size and next-round contract', () => {
 
 describe('legacy B-I-N-G-O progression contract', () => {
   it('ends the game only after five distinct completed patterns', () => {
-    expect(currentMakeMove).toContain('v_pattern_count := public.completed_pattern_count(v_patterns)');
-    expect(currentMakeMove).toContain('if v_pattern_count >= 5 then v_winner := v_player.id; end if;');
-    expect(currentMakeMove).not.toMatch(/v_pattern_count\s*>?=\s*1/);
-    expect(currentMakeMove).toContain("'bingo_progress', least(v_pattern_count, 5)");
+    expect(currentMakeMove).toContain('v_candidate_pattern_count := public.completed_pattern_count(v_candidate_patterns)');
+    expect(currentMakeMove).toContain('v_candidate_pattern_count >= 5');
+    expect(currentMakeMove).not.toMatch(/v_candidate_pattern_count\s*>?=\s*1/);
+    expect(currentMakeMove).toContain("'bingo_progress', v_actor_progress");
   });
 
   it('derives unique stable pattern identifiers before counting progress', () => {
@@ -180,8 +187,8 @@ describe('legacy B-I-N-G-O progression contract', () => {
 
   it('emits completion and game-ended activity only in the full-winner branch', () => {
     const winnerBranch = currentMakeMove.slice(currentMakeMove.indexOf('if v_winner is not null then'));
-    expect(winnerBranch).toContain("v_player.display_name || ' completed BINGO.'");
-    expect(winnerBranch).toContain("v_player.display_name || ' won the game.'");
+    expect(winnerBranch).toContain("v_winner_name || ' completed BINGO.'");
+    expect(winnerBranch).toContain("v_winner_name || ' won the game.'");
     expect(winnerBranch).toContain("'Game ended.'");
     expect(currentMakeMove.slice(0, currentMakeMove.indexOf('if v_winner is not null then')))
       .not.toMatch(/completed BINGO|won the game|Game ended/);

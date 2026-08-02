@@ -50,6 +50,7 @@ export interface RoomPlayerSummary {
 
 export interface GameState {
   room_id: string;
+  called_numbers?: number[];
   current_turn_player_id: string | null;
   winner_player_id: string | null;
   status: RoomStatus;

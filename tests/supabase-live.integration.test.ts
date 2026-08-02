@@ -158,27 +158,27 @@ liveDescribe('live Supabase private-room integration', () => {
       .toBe(firstRoundStarterId);
   });
 
-  it('updates only the acting private board while retaining public activity', async () => {
-    if (firstRoundStarterId === playerBId) {
-      const { error } = await playerB.rpc('make_move', { p_room_id: roomId, p_selected_number: 1 });
-      expect(error).toBeNull();
-    }
-    const beforeB = await playerB.rpc('get_my_private_board', { p_room_id: roomId });
-    const { error: moveError } = await playerA.rpc('make_move', {
+  it('synchronizes one accepted call to both players while retaining private boards', async () => {
+    const caller = firstRoundStarterId === playerAId ? playerA : playerB;
+    const callerName = firstRoundStarterId === playerAId ? 'Player A' : 'Player B';
+    const { error: moveError } = await caller.rpc('make_move', {
       p_room_id: roomId,
-      p_selected_number: 5,
+      p_selected_number: 15,
     });
     expect(moveError).toBeNull();
 
-    const [{ data: afterA }, { data: afterB }, { data: snapshotB }] = await Promise.all([
+    const [{ data: privateA }, { data: privateB }, { data: snapshotA }, { data: snapshotB }] = await Promise.all([
       playerA.rpc('get_my_private_board', { p_room_id: roomId }),
       playerB.rpc('get_my_private_board', { p_room_id: roomId }),
+      playerA.rpc('get_room_snapshot', { p_room_code: roomCode }),
       playerB.rpc('get_room_snapshot', { p_room_code: roomCode }),
     ]);
-    expect(afterA).toMatchObject({ board: board(5), selected_numbers: [5] });
-    expect(afterB).toEqual(beforeB.data);
+    expect(privateA).toMatchObject({ board: board(5), selected_numbers: [] });
+    expect(privateB).toMatchObject({ board: reversedBoard(5), selected_numbers: [] });
+    expect((snapshotA as { gameState: { called_numbers: number[] } }).gameState.called_numbers).toEqual([15]);
+    expect((snapshotB as { gameState: { called_numbers: number[] } }).gameState.called_numbers).toEqual([15]);
     expect((snapshotB as { events: Array<{ message: string }> }).events)
-      .toContainEqual(expect.objectContaining({ message: 'Player A selected 5.' }));
+      .toContainEqual(expect.objectContaining({ message: `${callerName} selected 15.` }));
   });
 
   it('awards B through BING and ends only at five distinct legacy lines', async () => {
@@ -189,31 +189,25 @@ liveDescribe('live Supabase private-room integration', () => {
     });
     expect(activeChange.error?.message).toContain('cannot change during an active round');
 
-    const protectedBCells = new Set([25, 17, 14, 6, 3]);
-    const bMoves = board(5).filter((number) => !protectedBCells.has(number));
-    if (firstRoundStarterId === playerBId) bMoves.splice(bMoves.indexOf(1), 1);
-    let bMoveIndex = 0;
+    const callNumber = async (number: number) => {
+      const { data: before } = await playerA.rpc('get_room_snapshot', { p_room_code: roomCode });
+      const nextPlayerId = (before as { gameState: { current_turn_player_id: string } })
+        .gameState.current_turn_player_id;
+      const client = nextPlayerId === playerAId ? playerA : playerB;
+      const { error } = await client.rpc('make_move', {
+        p_room_id: roomId,
+        p_selected_number: number,
+      });
+      expect(error).toBeNull();
+    };
     const completePhase = async (numbers: number[], expectedProgress: number, shouldFinish = false) => {
       for (const number of numbers) {
-        const bMove = bMoves[bMoveIndex++];
-        expect(bMove).toBeDefined();
-        const { error: bError } = await playerB.rpc('make_move', {
-          p_room_id: roomId,
-          p_selected_number: bMove,
-        });
-        expect(bError).toBeNull();
-        const { error: aError } = await playerA.rpc('make_move', {
-          p_room_id: roomId,
-          p_selected_number: number,
-        });
-        expect(aError).toBeNull();
+        await callNumber(number);
       }
 
-      const [{ data: privateA }, { data: snapshot }] = await Promise.all([
-        playerA.rpc('get_my_private_board', { p_room_id: roomId }),
-        playerA.rpc('get_room_snapshot', { p_room_code: roomCode }),
-      ]);
-      const selectedNumbers = (privateA as { selected_numbers: number[] }).selected_numbers;
+      const { data: snapshot } = await playerA.rpc('get_room_snapshot', { p_room_code: roomCode });
+      const selectedNumbers = (snapshot as { gameState: { called_numbers: number[] } })
+        .gameState.called_numbers;
       const progress = bingoProgress(checkBingo(
         selectionFromNumbers(inflateGrid(board(5), 5), selectedNumbers),
         5,
@@ -224,13 +218,9 @@ liveDescribe('live Supabase private-room integration', () => {
         room: { status: shouldFinish ? 'finished' : 'active' },
         gameState: { winner_player_id: shouldFinish ? playerAId : null },
       });
-      if (!shouldFinish) {
-        expect((snapshot as { gameState: { current_turn_player_id: string } }).gameState.current_turn_player_id)
-          .toBe(playerBId);
-      }
     };
 
-    await completePhase([1, 2, 3, 4], 1);
+    await completePhase([1, 2, 3, 4, 5], 1);
     await completePhase([6, 7, 8, 9, 10], 2);
     await completePhase([11, 16, 21], 3);
     await completePhase([13, 19, 25], 4);
@@ -243,9 +233,9 @@ liveDescribe('live Supabase private-room integration', () => {
     expect(partialMessages).not.toContain('Game ended.');
 
     await completePhase([17], 5, true);
-    const [{ data: winnerSnapshot }, { data: restoredPrivate }] = await Promise.all([
+    const [{ data: winnerSnapshot }, { data: restoredSnapshot }] = await Promise.all([
       playerB.rpc('get_room_snapshot', { p_room_code: roomCode }),
-      playerA.rpc('get_my_private_board', { p_room_id: roomId }),
+      playerA.rpc('get_room_snapshot', { p_room_code: roomCode }),
     ]);
     const winnerMessages = (winnerSnapshot as { events: Array<{ message: string }> }).events
       .map(({ message }) => message);
@@ -254,7 +244,8 @@ liveDescribe('live Supabase private-room integration', () => {
       'Player A won the game.',
       'Game ended.',
     ]));
-    const restoredSelection = (restoredPrivate as { selected_numbers: number[] }).selected_numbers;
+    const restoredSelection = (restoredSnapshot as { gameState: { called_numbers: number[] } })
+      .gameState.called_numbers;
     expect(bingoProgress(checkBingo(
       selectionFromNumbers(inflateGrid(board(5), 5), restoredSelection),
       5,
@@ -311,6 +302,7 @@ liveDescribe('live Supabase private-room integration', () => {
     const { data: pendingB } = await playerB.rpc('get_room_snapshot', { p_room_code: roomCode });
     expect(pendingB).toMatchObject({
       room: { id: roomId, room_code: roomCode, board_size: 6, has_password: true, host_player_id: playerAId },
+      gameState: { called_numbers: [] },
       me: { id: playerBId, board: [], selected_numbers: [], is_ready: false },
     });
     expect((pendingB as { players: unknown[] }).players).toHaveLength(2);
@@ -335,6 +327,7 @@ liveDescribe('live Supabase private-room integration', () => {
     ]);
     expect(restartedA).toMatchObject({
       room: { id: roomId, room_code: roomCode, board_size: 6, status: 'active' },
+      gameState: { called_numbers: [] },
       me: { board: board(6), selected_numbers: [] },
     });
     const nextStarter = (restartedA as { gameState: { current_turn_player_id: string } })

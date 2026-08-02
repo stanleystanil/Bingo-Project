@@ -372,7 +372,8 @@ function roomStatusText(snapshot: RoomSnapshot): string {
 function renderRoom(snapshot: RoomSnapshot, bindSubscription = true): void {
   overlay?.disconnect();
   const grid = inflateGrid(snapshot.me.board, snapshot.room.board_size);
-  const selected = selectionFromNumbers(grid, snapshot.me.selected_numbers);
+  const calledNumbers = snapshot.gameState.called_numbers ?? snapshot.me.selected_numbers;
+  const selected = selectionFromNumbers(grid, calledNumbers);
   const completed = uniqueCompletedLines(checkBingo(selected, snapshot.room.board_size, snapshot.room.win_rule));
   const progress = bingoProgress(completed);
   const currentTurn = snapshot.gameState.current_turn_player_id === snapshot.me.id;
@@ -450,7 +451,7 @@ function renderRoom(snapshot: RoomSnapshot, bindSubscription = true): void {
           <div class="progress" aria-label="Completed Bingo lines">
             ${['B', 'I', 'N', 'G', 'O'].map((letter, index) => `<span class="letter ${progress > index ? 'active' : ''}">${letter}</span>`).join('')}
           </div>
-          <div class="number-history"><span>Your picks</span><div>${snapshot.me.selected_numbers.length ? snapshot.me.selected_numbers.slice().reverse().map((number, index) => `<b class="${index === 0 ? 'latest' : ''}">${number}</b>`).join('') : '<em>No selections yet</em>'}</div></div>
+          <div class="number-history"><span>Called numbers</span><div>${calledNumbers.length ? calledNumbers.slice().reverse().map((number, index) => `<b class="${index === 0 ? 'latest' : ''}">${number}</b>`).join('') : '<em>No calls yet</em>'}</div></div>
         </section>
 
         <aside class="panel activity-panel">
