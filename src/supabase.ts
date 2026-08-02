@@ -69,15 +69,34 @@ export interface RoomPreview {
   player_count: number;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+export async function extractRoomAccessErrorMessage(error: unknown): Promise<string | null> {
+  if (!isRecord(error) || !('context' in error)) return null;
+
+  const context = error.context;
+  let payload: unknown = context;
+  if (isRecord(context) && typeof context.json === 'function') {
+    try {
+      payload = await context.json();
+    } catch {
+      return null;
+    }
+  }
+
+  if (!isRecord(payload) || typeof payload.error !== 'string') return null;
+  const message = payload.error.trim();
+  return message || null;
+}
+
 async function invokeRoomAccess<T>(body: Record<string, unknown>): Promise<T> {
   const client = configuredClient();
   const { data, error } = await client.functions.invoke<T>('room-access', { body });
   if (error) {
-    const context = error.context as Response | undefined;
-    if (context) {
-      const payload = (await context.json().catch(() => null)) as { error?: string } | null;
-      if (payload?.error) throw new Error(payload.error);
-    }
+    const message = await extractRoomAccessErrorMessage(error);
+    if (message) throw new Error(message);
     throw error;
   }
   if (!data) throw new Error('The room service returned an empty response.');
