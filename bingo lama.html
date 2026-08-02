@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Bingo Maker</title>
+
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --accent: #38bdf8;
+    --accent-2: #22c55e;
+    --text: #e2e8f0;
+  }
+
+  body {
+    margin: 0;
+    font-family: system-ui, sans-serif;
+    background: linear-gradient(135deg, #020617, #0f172a);
+    color: var(--text);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+  }
+
+  .app {
+    width: 95%;
+    max-width: 1100px;
+  }
+
+  .controls {
+    background: var(--card);
+    padding: 16px;
+    border-radius: 16px;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+
+  input, select, button {
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: none;
+    outline: none;
+  }
+
+  button {
+    background: var(--accent);
+    color: black;
+    font-weight: bold;
+    cursor: pointer;
+  }
+
+  button:hover {
+    opacity: 0.85;
+  }
+
+  .board-wrapper {
+    background: var(--card);
+    padding: 12px;
+    border-radius: 16px;
+    overflow: auto;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+  }
+
+  .board {
+    display: grid;
+    gap: 4px;
+  }
+
+  .cell {
+    aspect-ratio: 1;
+    background: #334155;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: clamp(10px, 1.5vw, 16px);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: 0.2s;
+    position: relative;
+  }
+
+  .cell:hover {
+    transform: scale(1.05);
+  }
+
+  .cell.selected {
+    background: var(--accent);
+    color: black;
+    transform: scale(1.05);
+  }
+
+  .cell.selected::after {
+    content: "✔";
+    position: absolute;
+    font-size: 0.7em;
+    bottom: 2px;
+    right: 4px;
+  }
+
+  .line-overlay {
+    position: absolute;
+    background: var(--accent-2);
+    opacity: 0.5;
+    pointer-events: none;
+  }
+
+  .progress {
+    margin-top: 10px;
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .letter {
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #334155;
+    font-weight: bold;
+  }
+
+  .letter.active {
+    background: var(--accent-2);
+    color: black;
+  }
+</style>
+</head>
+
+<body>
+<div class="app">
+
+  <div class="controls">
+    <label>Size:
+      <input type="number" id="size" min="5" max="50" value="5">
+    </label>
+
+    <label>Win Rule:
+      <select id="rule">
+        <option value="all">Rows + Columns + Diagonals</option>
+        <option value="rc">Rows + Columns</option>
+        <option value="rows">Rows Only</option>
+      </select>
+    </label>
+
+    <button onclick="generate()">Generate</button>
+  </div>
+
+  <div class="board-wrapper">
+    <div id="board" class="board"></div>
+  </div>
+
+  <div class="progress" id="progress"></div>
+
+</div>
+
+<script>
+let size = 5;
+let grid = [];
+let selected = [];
+let completedLines = [];
+
+function generate() {
+  size = parseInt(document.getElementById("size").value);
+  const board = document.getElementById("board");
+  board.innerHTML = "";
+  board.style.gridTemplateColumns = `repeat(${size}, 1fr)`;
+
+  let numbers = Array.from({length: size * size}, (_, i) => i + 1);
+  numbers.sort(() => Math.random() - 0.5);
+
+  grid = [];
+  selected = Array(size).fill().map(() => Array(size).fill(false));
+  completedLines = [];
+
+  let index = 0;
+
+  for (let r = 0; r < size; r++) {
+    grid[r] = [];
+    for (let c = 0; c < size; c++) {
+      let val = numbers[index++];
+      grid[r][c] = val;
+
+      const cell = document.createElement("div");
+      cell.className = "cell";
+      cell.textContent = val;
+      cell.dataset.r = r;
+      cell.dataset.c = c;
+
+      cell.onclick = () => toggleCell(cell, r, c);
+
+      board.appendChild(cell);
+    }
+  }
+
+  updateProgress();
+}
+
+function toggleCell(cell, r, c) {
+  selected[r][c] = !selected[r][c];
+  cell.classList.toggle("selected");
+
+  checkBingo();
+}
+
+function checkBingo() {
+  const rule = document.getElementById("rule").value;
+  const newCompleted = [];
+
+  // rows
+  for (let r = 0; r < size; r++) {
+    if (selected[r].every(v => v)) {
+      newCompleted.push({type:"row", index:r});
+    }
+  }
+
+  // columns
+  if (rule !== "rows") {
+    for (let c = 0; c < size; c++) {
+      if (selected.every(row => row[c])) {
+        newCompleted.push({type:"col", index:c});
+      }
+    }
+  }
+
+  // diagonals
+  if (rule === "all") {
+    if (selected.every((row, i) => row[i])) {
+      newCompleted.push({type:"diag", index:0});
+    }
+    if (selected.every((row, i) => row[size - i - 1])) {
+      newCompleted.push({type:"diag", index:1});
+    }
+  }
+
+  completedLines = newCompleted;
+  drawLines();
+  updateProgress();
+}
+
+function drawLines() {
+  document.querySelectorAll(".line-overlay").forEach(el => el.remove());
+
+  const board = document.getElementById("board");
+  const cells = document.querySelectorAll(".cell");
+
+  completedLines.forEach(line => {
+    if (line.type === "row") {
+      let first = getCell(line.index, 0);
+      let last = getCell(line.index, size - 1);
+
+      createLine(first, last);
+    }
+    if (line.type === "col") {
+      let first = getCell(0, line.index);
+      let last = getCell(size - 1, line.index);
+
+      createLine(first, last);
+    }
+    if (line.type === "diag") {
+      if (line.index === 0) {
+        createLine(getCell(0,0), getCell(size-1,size-1));
+      } else {
+        createLine(getCell(0,size-1), getCell(size-1,0));
+      }
+    }
+  });
+}
+
+function getCell(r, c) {
+  return document.querySelector(`.cell[data-r="${r}"][data-c="${c}"]`);
+}
+
+function createLine(start, end) {
+  const board = document.getElementById("board");
+
+  const rect1 = start.getBoundingClientRect();
+  const rect2 = end.getBoundingClientRect();
+  const parentRect = board.getBoundingClientRect();
+
+  const line = document.createElement("div");
+  line.className = "line-overlay";
+
+  const x1 = rect1.left + rect1.width/2 - parentRect.left;
+  const y1 = rect1.top + rect1.height/2 - parentRect.top;
+  const x2 = rect2.left + rect2.width/2 - parentRect.left;
+  const y2 = rect2.top + rect2.height/2 - parentRect.top;
+
+  const length = Math.hypot(x2-x1, y2-y1);
+  const angle = Math.atan2(y2-y1, x2-x1) * 180/Math.PI;
+
+  line.style.width = length + "px";
+  line.style.height = "4px";
+  line.style.left = x1 + "px";
+  line.style.top = y1 + "px";
+  line.style.transform = `rotate(${angle}deg)`;
+  line.style.transformOrigin = "0 0";
+
+  board.appendChild(line);
+}
+
+function updateProgress() {
+  const container = document.getElementById("progress");
+  container.innerHTML = "";
+
+  const letters = ["B","I","N","G","O"];
+
+  letters.forEach((l, i) => {
+    const div = document.createElement("div");
+    div.className = "letter";
+    if (completedLines.length > i) {
+      div.classList.add("active");
+    }
+    div.textContent = l;
+    container.appendChild(div);
+  });
+}
+
+// initial load
+generate();
+</script>
+
+</body>
+</html>

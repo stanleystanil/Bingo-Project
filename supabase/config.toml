@@ -1,0 +1,7 @@
+project_id = "bingo-rooms"
+
+[auth]
+enable_anonymous_sign_ins = true
+
+[functions.room-access]
+verify_jwt = false
