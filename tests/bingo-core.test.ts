@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BINGO_REQUIRED_LINES,
+  bingoProgress,
   checkBingo,
+  completedLineId,
   createSelectionGrid,
   flattenGrid,
   generateGrid,
+  hasCompletedBingo,
   inflateGrid,
   lineCells,
   normalizeRoomCode,
   selectionFromNumbers,
   toggleSelection,
+  uniqueCompletedLines,
   validateBoard,
   validateDisplayName,
   validatePassword,
@@ -102,6 +107,73 @@ describe('preserved Bingo behavior', () => {
     expect(selectedA.flat().filter(Boolean)).toHaveLength(1);
     expect(selectedB.flat().some(Boolean)).toBe(false);
   });
+
+  it.each([
+    [1, 'B'],
+    [2, 'BI'],
+    [3, 'BIN'],
+    [4, 'BING'],
+    [5, 'BINGO'],
+  ])('maps %i distinct completed lines to %s progress', (lineCount, letters) => {
+    const lines = Array.from({ length: lineCount }, (_, index) => ({ type: 'row' as const, index }));
+    expect(bingoProgress(lines)).toBe(lineCount);
+    expect('BINGO'.slice(0, bingoProgress(lines))).toBe(letters);
+    expect(hasCompletedBingo(lines)).toBe(lineCount === BINGO_REQUIRED_LINES);
+  });
+
+  it('does not count a completed pattern again after refresh, reconnect, or recalculation', () => {
+    const repeated = [
+      { type: 'row' as const, index: 0 },
+      { type: 'row' as const, index: 0 },
+      { type: 'col' as const, index: 2 },
+      { type: 'col' as const, index: 2 },
+    ];
+    expect(uniqueCompletedLines(repeated)).toEqual([
+      { type: 'row', index: 0 },
+      { type: 'col', index: 2 },
+    ]);
+    expect(bingoProgress(repeated)).toBe(2);
+
+    const restored = JSON.parse(JSON.stringify(repeated)) as typeof repeated;
+    expect(bingoProgress(restored)).toBe(2);
+  });
+
+  it('counts every distinct pattern completed by one move exactly once', () => {
+    const selected = createSelectionGrid(5);
+    for (let index = 0; index < 5; index += 1) {
+      if (index !== 2) {
+        selected[2]![index] = true;
+        selected[index]![2] = true;
+      }
+    }
+    expect(checkBingo(selected, 5, 'all')).toEqual([]);
+    selected[2]![2] = true;
+    expect(uniqueCompletedLines(checkBingo(selected, 5, 'all'))).toEqual([
+      { type: 'row', index: 2 },
+      { type: 'col', index: 2 },
+    ]);
+  });
+
+  it('uses stable identifiers for rows, columns, and both diagonals', () => {
+    expect(completedLineId({ type: 'row', index: 4 })).toBe('row:4');
+    expect(completedLineId({ type: 'col', index: 3 })).toBe('column:3');
+    expect(completedLineId({ type: 'diag', index: 0 })).toBe('diagonal:main');
+    expect(completedLineId({ type: 'diag', index: 1 })).toBe('diagonal:anti');
+  });
+
+  it.each(Array.from({ length: 46 }, (_, index) => index + 5))(
+    'requires five distinct lines before winning on supported board size %i',
+    (size) => {
+      const selected = createSelectionGrid(size);
+      for (let row = 0; row < 4; row += 1) selected[row] = Array(size).fill(true) as boolean[];
+      expect(bingoProgress(checkBingo(selected, size, 'all'))).toBe(4);
+      expect(hasCompletedBingo(checkBingo(selected, size, 'all'))).toBe(false);
+
+      selected[4] = Array(size).fill(true) as boolean[];
+      expect(bingoProgress(checkBingo(selected, size, 'all'))).toBe(BINGO_REQUIRED_LINES);
+      expect(hasCompletedBingo(checkBingo(selected, size, 'all'))).toBe(true);
+    },
+  );
 });
 
 describe('room input boundaries', () => {

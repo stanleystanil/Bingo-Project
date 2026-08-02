@@ -2,6 +2,7 @@ import './styles.css';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import {
   checkBingo,
+  bingoProgress,
   createSelectionGrid,
   flattenGrid,
   generateGrid,
@@ -9,6 +10,7 @@ import {
   normalizeRoomCode,
   selectionFromNumbers,
   toggleSelection,
+  uniqueCompletedLines,
   validateBoard,
   validateDisplayName,
   validatePassword,
@@ -371,7 +373,8 @@ function renderRoom(snapshot: RoomSnapshot, bindSubscription = true): void {
   overlay?.disconnect();
   const grid = inflateGrid(snapshot.me.board, snapshot.room.board_size);
   const selected = selectionFromNumbers(grid, snapshot.me.selected_numbers);
-  const completed = checkBingo(selected, snapshot.room.board_size, snapshot.room.win_rule);
+  const completed = uniqueCompletedLines(checkBingo(selected, snapshot.room.board_size, snapshot.room.win_rule));
+  const progress = bingoProgress(completed);
   const currentTurn = snapshot.gameState.current_turn_player_id === snapshot.me.id;
   const active = snapshot.room.status === 'active';
   const canMove = active && currentTurn;
@@ -445,7 +448,7 @@ function renderRoom(snapshot: RoomSnapshot, bindSubscription = true): void {
             </div>
           </div>
           <div class="progress" aria-label="Completed Bingo lines">
-            ${['B', 'I', 'N', 'G', 'O'].map((letter, index) => `<span class="letter ${completed.length > index ? 'active' : ''}">${letter}</span>`).join('')}
+            ${['B', 'I', 'N', 'G', 'O'].map((letter, index) => `<span class="letter ${progress > index ? 'active' : ''}">${letter}</span>`).join('')}
           </div>
           <div class="number-history"><span>Your picks</span><div>${snapshot.me.selected_numbers.length ? snapshot.me.selected_numbers.slice().reverse().map((number, index) => `<b class="${index === 0 ? 'latest' : ''}">${number}</b>`).join('') : '<em>No selections yet</em>'}</div></div>
         </section>

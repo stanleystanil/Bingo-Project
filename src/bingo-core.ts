@@ -1,5 +1,7 @@
 import type { CompletedLine, WinRule } from './types';
 
+export const BINGO_REQUIRED_LINES = 5;
+
 /**
  * The following board and rule functions are the extracted source of truth from
  * the original single-file game. Their shuffle, toggle, and rule behavior are
@@ -63,6 +65,26 @@ export function checkBingo(selected: boolean[][], size: number, rule: WinRule): 
   }
 
   return newCompleted;
+}
+
+export function completedLineId(line: CompletedLine): string {
+  if (line.type === 'row') return `row:${line.index}`;
+  if (line.type === 'col') return `column:${line.index}`;
+  return line.index === 0 ? 'diagonal:main' : 'diagonal:anti';
+}
+
+export function uniqueCompletedLines(lines: CompletedLine[]): CompletedLine[] {
+  const unique = new Map<string, CompletedLine>();
+  lines.forEach((line) => unique.set(completedLineId(line), line));
+  return [...unique.values()];
+}
+
+export function bingoProgress(lines: CompletedLine[]): number {
+  return Math.min(uniqueCompletedLines(lines).length, BINGO_REQUIRED_LINES);
+}
+
+export function hasCompletedBingo(lines: CompletedLine[]): boolean {
+  return uniqueCompletedLines(lines).length >= BINGO_REQUIRED_LINES;
 }
 
 export function selectionFromNumbers(grid: number[][], selectedNumbers: number[]): boolean[][] {

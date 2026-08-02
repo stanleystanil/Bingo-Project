@@ -21,6 +21,8 @@ The original file is preserved unchanged as a reference. Its core behavior is ex
 - Lobby player list, host badge, private share link, live Presence count, reconnection state, host-only start, and a host-only room board-size control.
 - PostgreSQL-authoritative private selection history, public turns/winner/pattern label, game status, and version.
 - Atomic `make_move` transaction with membership, active-game, turn, range, player-scoped duplicate, and owner-board winner validation.
+- The original B-I-N-G-O progression: one through four distinct completed lines award B, BI, BIN, and BING while play continues; five distinct lines award BINGO and end the round.
+- Atomic server-side first-player selection from the ready room membership for every new round, with no host preference and no client-supplied candidate.
 - Same-room next rounds: the host can change (or, after a finish, re-prepare) the 5–50 board size without changing the room ID, password hash, membership, or host.
 - Private room-scoped database Broadcast events. Broadcasts only prompt clients to fetch the authoritative snapshot; untrusted payloads never become game state.
 - Durable, newest-first room activity for joins, leaves, accepted calls, turn changes, completed patterns, wins, and game end without duplicate replay.
@@ -32,12 +34,13 @@ The original file is preserved unchanged as a reference. Its core behavior is ex
 
 1. Create a Supabase project.
 2. In **Authentication → Providers → Anonymous**, enable anonymous sign-ins. Registered users already signed into the same Supabase project also work because both session types use the authenticated database role.
-3. Apply both migrations in timestamp order with `npx supabase db push`:
+3. Apply all migrations in timestamp order with `npx supabase db push`:
 
    - `supabase/migrations/20260802000000_multiplayer_rooms.sql` creates the original room schema, constraints, indexes, RLS, RPCs, private Realtime policies, and password helpers.
    - `supabase/migrations/20260802010000_private_player_boards_and_room_board_size.sql` adds owner-scoped selections, safe snapshot/RPC responses, per-player move uniqueness, private-board initialization, and host-only same-room board-size resets.
+   - `supabase/migrations/20260802020000_restore_bingo_progress_and_random_starts.sql` restores the five-distinct-line B-I-N-G-O threshold and makes each round's first-player selection random, server-side, persisted, and atomic.
 
-   The second migration is deliberately additive because the first migration may already exist in production. Do not edit or re-run the first migration in place.
+   The later migrations are deliberately additive because earlier migrations may already exist in production. Do not edit an applied migration in place.
 4. Deploy the password gateway:
 
    ```powershell
@@ -63,11 +66,13 @@ Player boards and selected-number arrays are not granted for direct table reads.
 
 ### Private move and board-size flow
 
-`make_move` locks the room, game state, and acting player's row. It appends the accepted number only to that player's private `selected_numbers`, validates a win only against that player's private board, writes the public `Player A selected 5.` activity event, advances the public turn, and emits a board-free private Broadcast hint. Other clients refetch only their own private snapshot.
+`make_move` locks the room, game state, and acting player's row. It appends the accepted number only to that player's private `selected_numbers`, derives stable pattern identities (`row:n`, `column:n`, `diagonal:main`, and `diagonal:anti`) from that private board, and counts each identity once. One through four distinct lines advance normal turn play; only five distinct lines set the winner and finish the round. The transaction writes the public `Player A selected 5.` activity event and emits a board-free private Broadcast hint. Other clients refetch only their own private snapshot.
 
 The existing game core safely supports every integer size from 5×5 through 50×50. Each uses the unchanged `1..size²` board range and the unchanged `all`, `rc`, or `rows` winning-pattern rules; the row/column/diagonal detector is dimension-driven.
 
 The host may call `change_room_board_size` only in `lobby` or `finished`. The transaction keeps the room row, code, password hash, host, and memberships; persists the new size; clears prior moves and winner/turn state; marks player boards pending; initializes the host's newly generated private board; and broadcasts the safe new size. Each other connected client generates its own board with the existing `generateGrid` function and submits it through owner-only `set_my_board`. An offline member does the same after refresh. Start is blocked until every private board is valid and ready. Activity history is retained, including `The host changed the board size to 5×5.`
+
+`start_game` locks the room before validating lobby state, then PostgreSQL generates a UUID seed and selects one eligible ready player by a server-only helper. The chosen player is written to both authoritative room state records before the safe Broadcast is sent. Concurrent start requests serialize on the room lock, refresh only reads the persisted result, and each genuinely new lobby round performs a fresh selection. The deterministic seed parameter is executable only by `service_role` for integration testing; browser clients cannot choose or forge the starter.
 
 ### Room password security
 
@@ -120,9 +125,9 @@ npm run test:integration
 npm run build
 ```
 
-Unit and contract-integration tests cover original board/rule behavior across all 46 supported sizes, every winning-line direction and size, measured endpoints, player-selection isolation, private snapshot/grant/RPC boundaries, safe Broadcast/Presence payloads, host-only board-size changes, round reset persistence, password/transaction contracts, and Vercel SPA configuration. A connected Supabase project is still required for cloud end-to-end multi-client validation.
+Unit and contract-integration tests cover original board/rule behavior across all 46 supported sizes, five-line progression and stable deduplication, every winning-line direction and size, measured endpoints, player-selection isolation, private snapshot/grant/RPC boundaries, safe Broadcast/Presence payloads, server-only random-start and concurrency contracts, host-only board-size changes, round reset persistence, password/transaction contracts, and Vercel SPA configuration. A connected Supabase project is still required for cloud end-to-end multi-client validation.
 
-`tests/supabase-live.integration.test.ts` also exercises two anonymous users against a real migrated Supabase stack when `SUPABASE_TEST_URL`, `SUPABASE_TEST_ANON_KEY`, and `SUPABASE_TEST_SERVICE_ROLE_KEY` are present in the test process. The service-role value is test/server input only; never put it in `.env`, Vercel, or a `VITE_` variable. It verifies cross-player read denial, safe summaries, per-player move isolation, public activity, host/status authorization, persisted same-room size changes, private board regeneration, restart, and an actual private Broadcast payload.
+`tests/supabase-live.integration.test.ts` also exercises two anonymous users against a real migrated Supabase stack when `SUPABASE_TEST_URL`, `SUPABASE_TEST_ANON_KEY`, and `SUPABASE_TEST_SERVICE_ROLE_KEY` are present in the test process. The service-role value is test/server input only; never put it in `.env`, Vercel, or a `VITE_` variable. It verifies cross-player read denial, safe summaries, per-player move isolation, B through BING continuation, BINGO-only completion, deterministic coverage of all random-start candidates, simultaneous-start serialization, refresh stability, host/status authorization, persisted same-room size changes, private board regeneration, restart, and an actual private Broadcast payload.
 
 ## Operational limitations
 

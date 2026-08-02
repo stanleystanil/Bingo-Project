@@ -7,17 +7,21 @@ const migration = readFileSync(
   resolve(root, 'supabase/migrations/20260802010000_private_player_boards_and_room_board_size.sql'),
   'utf8',
 );
+const progressMigration = readFileSync(
+  resolve(root, 'supabase/migrations/20260802020000_restore_bingo_progress_and_random_starts.sql'),
+  'utf8',
+);
 const types = readFileSync(resolve(root, 'src/types.ts'), 'utf8');
 const client = readFileSync(resolve(root, 'src/supabase.ts'), 'utf8');
 const app = readFileSync(resolve(root, 'src/main.ts'), 'utf8');
 
-function functionBody(name: string, nextName?: string): string {
-  const start = migration.indexOf(`create or replace function public.${name}`);
+function functionBody(name: string, nextName?: string, source = migration): string {
+  const start = source.indexOf(`create or replace function public.${name}`);
   const end = nextName
-    ? migration.indexOf(`create or replace function public.${nextName}`, start + 1)
-    : migration.length;
+    ? source.indexOf(`create or replace function public.${nextName}`, start + 1)
+    : source.length;
   expect(start).toBeGreaterThan(-1);
-  return migration.slice(start, end === -1 ? migration.length : end);
+  return source.slice(start, end === -1 ? source.length : end);
 }
 
 const privateBoard = functionBody('get_my_private_board', 'get_room_snapshot');
@@ -26,6 +30,10 @@ const setBoard = functionBody('set_my_board', 'change_room_board_size');
 const changeSize = functionBody('change_room_board_size', 'start_game');
 const startGame = functionBody('start_game', 'make_move');
 const makeMove = functionBody('make_move');
+const patternCount = functionBody('completed_pattern_count', 'select_starting_player', progressMigration);
+const randomStarter = functionBody('select_starting_player', 'start_game', progressMigration);
+const currentStartGame = functionBody('start_game', 'make_move', progressMigration);
+const currentMakeMove = functionBody('make_move', undefined, progressMigration);
 
 describe('private board authorization and synchronization contract', () => {
   it('lets Player A fetch only Player A board data', () => {
@@ -143,5 +151,68 @@ describe('same-room board-size and next-round contract', () => {
     expect(changeSize).toContain('winner_player_id = null');
     expect(changeSize).not.toContain('delete from public.room_events');
     expect(changeSize).toContain('The host changed the board size to');
+  });
+});
+
+describe('legacy B-I-N-G-O progression contract', () => {
+  it('ends the game only after five distinct completed patterns', () => {
+    expect(currentMakeMove).toContain('v_pattern_count := public.completed_pattern_count(v_patterns)');
+    expect(currentMakeMove).toContain('if v_pattern_count >= 5 then v_winner := v_player.id; end if;');
+    expect(currentMakeMove).not.toMatch(/v_pattern_count\s*>?=\s*1/);
+    expect(currentMakeMove).toContain("'bingo_progress', least(v_pattern_count, 5)");
+  });
+
+  it('derives unique stable pattern identifiers before counting progress', () => {
+    expect(patternCount).toContain("'row:' || (pattern ->> 'index')");
+    expect(patternCount).toContain("'column:' || (pattern ->> 'index')");
+    expect(patternCount).toContain("'diagonal:main'");
+    expect(patternCount).toContain("'diagonal:anti'");
+    expect(patternCount).toContain('count(distinct pattern_key)');
+  });
+
+  it('advances the turn normally after partial B, BI, BIN, or BING progress', () => {
+    const winnerBranch = currentMakeMove.indexOf('if v_winner is not null then');
+    const nextTurnBranch = currentMakeMove.indexOf('else', winnerBranch);
+    expect(winnerBranch).toBeGreaterThan(-1);
+    expect(nextTurnBranch).toBeGreaterThan(winnerBranch);
+    expect(currentMakeMove.slice(nextTurnBranch)).toContain('current_turn_player_id = v_next');
+  });
+
+  it('emits completion and game-ended activity only in the full-winner branch', () => {
+    const winnerBranch = currentMakeMove.slice(currentMakeMove.indexOf('if v_winner is not null then'));
+    expect(winnerBranch).toContain("v_player.display_name || ' completed BINGO.'");
+    expect(winnerBranch).toContain("v_player.display_name || ' won the game.'");
+    expect(winnerBranch).toContain("'Game ended.'");
+    expect(currentMakeMove.slice(0, currentMakeMove.indexOf('if v_winner is not null then')))
+      .not.toMatch(/completed BINGO|won the game|Game ended/);
+  });
+});
+
+describe('server-authoritative random round starter contract', () => {
+  it('uses server-generated randomness and selects only ready players with valid boards', () => {
+    expect(randomStarter).toContain('default gen_random_uuid()');
+    expect(randomStarter).toContain('rp.is_ready');
+    expect(randomStarter).toContain('public.valid_board(rp.board, r.board_size)');
+    expect(randomStarter).toContain('get_byte(uuid_send(p_random_seed), 0)');
+  });
+
+  it('does not expose the deterministic selection helper to clients', () => {
+    expect(progressMigration).toContain(
+      'revoke all on function public.select_starting_player(uuid, uuid) from public, anon, authenticated;',
+    );
+    expect(currentStartGame).not.toMatch(/p_(starting|first)_player_id/);
+  });
+
+  it('persists and broadcasts the one server-selected starting player', () => {
+    expect(currentStartGame.match(/public\.select_starting_player\(p_room_id\)/g)).toHaveLength(1);
+    expect(currentStartGame).toContain('current_turn_player_id = v_first');
+    expect(currentStartGame).toContain("'current_turn_player_id', v_first");
+  });
+
+  it('serializes simultaneous starts by locking the room before status validation', () => {
+    const lock = currentStartGame.indexOf('for update;');
+    const statusCheck = currentStartGame.indexOf("v_room.status <> 'lobby'");
+    expect(lock).toBeGreaterThan(-1);
+    expect(statusCheck).toBeGreaterThan(lock);
   });
 });
